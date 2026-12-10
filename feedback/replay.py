@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass
 from typing import Optional
 
-from .events import validate
+from .events import CSVImpression, CSVSpan, validate
 
 
 @dataclass(frozen=True)
@@ -27,6 +27,7 @@ class Row:
     feature: Optional[Feature]
     label: Optional[int]
     label_time: Optional[int]
+    source: Optional[CSVSpan] = None
 
 
 class Replay:
@@ -43,7 +44,8 @@ class Replay:
                 if signature != known[event_id]:
                     raise ValueError(f"conflicting event id {event_id!r}")
                 continue
-            event = dict(event)
+            event = (CSVImpression(event, event.source) if isinstance(event, CSVImpression)
+                     else dict(event))
             known[event_id] = signature
             kind = event["type"]
             if kind == "feature":
@@ -79,4 +81,4 @@ class Replay:
                           if event["seen"] <= cutoff and event["time"] >= item["time"]), None)
             yield Row(item["id"], item["entity"], item["time"], item["group"], item["cohort"],
                       item["score"], feature, label["label"] if label else None,
-                      label["time"] if label else None)
+                      label["time"] if label else None, getattr(item, "source", None))

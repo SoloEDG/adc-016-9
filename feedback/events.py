@@ -1,6 +1,25 @@
 """Strict, bounded NDJSON reader with original wire offsets."""
+from dataclasses import dataclass
 import json
 import math
+
+
+@dataclass(frozen=True)
+class CSVSpan:
+    """Half-open byte interval [start, end) of one CSV record in the wire stream."""
+
+    start: int
+    end: int
+
+
+class CSVImpression(dict):
+    """An impression payload with wire provenance kept out of the event fields."""
+
+    __slots__ = ("source",)
+
+    def __init__(self, event, source):
+        super().__init__(event)
+        self.source = source
 
 
 def unique_keys(pairs):
@@ -83,7 +102,11 @@ def validate(event):
         elif field in {"value", "score"}:
             valid = type(value) in (int, float) and abs(value) <= 1e100 and math.isfinite(value)
         else:
-            valid = isinstance(value, str) and bool(value)
+            # CSV text columns are allowed to be empty fields; the NDJSON path
+            # keeps requiring non-empty strings.
+            empty_csv_text = (kind == "impression" and isinstance(event, CSVImpression)
+                              and field in ("entity", "cohort", "group"))
+            valid = isinstance(value, str) and (bool(value) or empty_csv_text)
             if valid:
                 value.encode("utf-8")
         if not valid:

@@ -4,6 +4,7 @@ from dataclasses import asdict
 import json
 import sys
 
+from .csv_events import DEFAULT_RECORD_LIMIT, read_csv_events
 from .events import EventReader, encode
 from .metrics import evaluate
 from .replay import Replay
@@ -20,6 +21,11 @@ def main():
         command = commands.add_parser(name)
         command.add_argument("--cutoff", type=int, default=20)
         command.add_argument("--chunk", type=int, default=8192)
+        command.add_argument("--input-format", choices=("ndjson", "csv"), default="ndjson")
+        command.add_argument("--csv-batch-bytes", action="append", type=int,
+                             help="byte length of each concatenated CSV batch; repeat in order")
+        command.add_argument("--csv-max-record-bytes", type=int, default=DEFAULT_RECORD_LIMIT,
+                             help="maximum bytes retained for one CSV logical record")
     train = commands.choices["train"]
     train.add_argument("--workers", type=int, default=1)
     train.add_argument("--parallel", action="store_true")
@@ -32,15 +38,32 @@ def main():
         return
     if args.chunk < 1:
         parser.error("--chunk must be positive")
+    if args.csv_max_record_bytes < 1:
+        parser.error("--csv-max-record-bytes must be positive")
+    if args.csv_batch_bytes:
+        if args.input_format != "csv":
+            parser.error("--csv-batch-bytes requires --input-format csv")
+        if any(size < 1 for size in args.csv_batch_bytes):
+            parser.error("--csv-batch-bytes must be positive")
     try:
-        reader = EventReader()
-        chunks = iter(lambda:sys.stdin.buffer.read(args.chunk), b"")
-        replay = Replay(event for chunk in chunks for event in reader.feed(chunk))
-        reader.finish()
+        if args.input_format == "csv":
+            replay = Replay(read_csv_events(
+                sys.stdin.buffer, args.chunk,
+                batch_sizes=args.csv_batch_bytes,
+                on_error=lambda error: print(error, file=sys.stderr),
+                record_limit=args.csv_max_record_bytes))
+        else:
+            reader = EventReader()
+            chunks = iter(lambda:sys.stdin.buffer.read(args.chunk), b"")
+            replay = Replay(event for chunk in chunks for event in reader.feed(chunk))
+            reader.finish()
         rows = replay.rows(args.cutoff)
         if args.command == "replay":
             for row in rows:
-                print(json.dumps(asdict(row), ensure_ascii=False, allow_nan=False))
+                report = asdict(row)
+                if row.source is None:
+                    del report["source"]
+                print(json.dumps(report, ensure_ascii=False, allow_nan=False))
         elif args.command == "metrics":
             print(json.dumps(evaluate(rows, [row.score for row in rows])))
         else:
